@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>识别时间轴</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui; }
+    body {
+      margin: 0; padding: 10px; background: #f7f7fa;
+      display: flex; gap: 20px; height: 100vh;
+    }
+
+    /* 左侧面板 */
+    .left-panel {
+      width: 420px; flex-shrink: 0;
+      display: flex; flex-direction: column;
+      gap: 12px;
+    }
+    .card {
+      background: white; padding: 16px; border-radius: 12px;
+      box-shadow: 0 2px 10px #0001;
+    }
+    .btn {
+      padding: 10px 18px; background: #4263f6; color: white;
+      border: none; border-radius: 10px; cursor: pointer; margin: 5px;
+    }
+    .btn-download { background: #07bc0c; }
+    .btn-back { background: #666; }
+
+    .time-list-box {
+      height: 420px; overflow-y: auto;
+      border: 1px solid #ddd; border-radius: 12px; padding: 10px;
+    }
+    .time-item {
+      display: flex; align-items: center; gap: 10px; padding: 8px 10px;
+      border-bottom: 1px solid #eee; cursor: pointer; border-radius: 8px;
+    }
+    .time-item:hover { background: #f0f7ff; }
+    .time-item img { width: 80px; height: 40px; object-fit: cover; border-radius: 6px; border: 1px solid #ddd; }
+    .time-item .t { font-size: 12px; color: #666; width: 50px; }
+    .time-item .txt { flex: 1; font-size: 14px; }
+
+    /* 汇总文本框 */
+    .result-text {
+      width: 100%; height: 180px; padding: 12px; border-radius: 10px;
+      border: 1px solid #ddd; resize: none; font-size: 14px; margin-top: 8px;
+    }
+
+    /* 右侧大图预览面板 */
+    .right-preview {
+      flex: 1; background: #111; border-radius: 16px; padding: 24px;
+      display: flex; flex-direction: column; align-items: center; gap: 20px;
+      position: relative;
+    }
+    .frame-counter { color: #fff; font-size: 18px; font-weight: bold; }
+    .preview-img {
+      max-width: 100%; max-height: 65vh; border-radius: 12px;
+      object-fit: contain; background: #000;
+    }
+    .edit-input {
+      width: 100%; padding: 14px; font-size: 18px; border-radius: 12px;
+      border: none; outline: none;
+    }
+    .btns { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
+    .btns button { padding: 12px 24px; border-radius: 10px; border: none; cursor: pointer; font-size: 14px; }
+    .btn-delete { background: #ff4444; color: #fff; }
+    .btn-next { background: #4263f6; color: #fff; }
+    .btn-download { background: #07bc0c; color: #fff; }
+
+    /* 缩略图上下预览 */
+    .thumb-row {
+      display: flex; width: 100%; gap: 10px; margin-top: 8px;
+    }
+    .thumb-box {
+      flex: 1; text-align: center;
+    }
+    .thumb-box img {
+      width: 100%; height: 90px; object-fit: cover;
+      border-radius: 8px; border: 2px solid #444; cursor: pointer;
+      object-position: center bottom;
+    }
+    .thumb-box img:hover { border-color: #4263f6; }
+    .thumb-box div { color: #aaa; font-size: 12px; margin-top: 4px; }
+
+    /* 滚动条美化 */
+    ::-webkit-scrollbar { width: 6px; }
+    ::-webkit-scrollbar-thumb { background: #ccc; border-radius: 3px; }
+  </style>
+</head>
+<body>
+
+  <!-- 左侧 -->
+  <div class="left-panel">
+    <div class="card">
+      <h3>📷 识别时间轴</h3>
+      <button class="btn btn-back" id="goBack">⬅️ 返回主页</button>
+      <button class="btn btn-download" id="downloadTxt">💾 下载TXT</button>
+      <span id="status" style="font-size:12px;color:#666">加载中...</span>
+      <textarea class="result-text" id="resultBox" readonly placeholder="识别文字汇总..."></textarea>
+    </div>
+
+    <div class="card">
+      <div class="time-list-box" id="timeList"></div>
+    </div>
+  </div>
+
+  <!-- 右侧大图预览 -->
+  <div class="right-preview">
+    <div class="frame-counter" id="frameCounter"></div>
+
+    <div class="thumb-row">
+      <div class="thumb-box">
+        <img id="prevThumb">
+        <div>⬆️ 上一张</div>
+      </div>
+      <div class="thumb-box">
+        <img id="nextThumb">
+        <div>⬇️ 下一张</div>
+      </div>
+    </div>
+
+    <img class="preview-img" id="previewImg">
+    <input type="text" class="edit-input" id="editInput" placeholder="在此修改当前文字">
+
+    <div class="btns">
+      <button class="btn-delete" id="deleteFrame">🗑️ 删除此帧</button>
+      <button class="btn-next" id="nextFrame">➡️ 下一张</button>
+    </div>
+  </div>
+
+  <script>
+    const $ = s => document.querySelector(s);
+    let timeLineItems = [];
+    let currentIndex = 0;
+
+    // ====================== 修复返回键：强制跳转到主页 ======================
+    $('#goBack').onclick = () => {
+      window.location.href = "index.html"; // 100% 返回主页
+    };
+
+    // 更新汇总文本框
+    function updateResultBox() {
+      const txt = timeLineItems.map(it => it.text || '').filter(Boolean).join('\n');
+      $('#resultBox').value = txt;
+    }
+
+    // 加载数据
+    async function loadTimeline() {
+      try {
+        const res = await fetch('/api/timeline');
+        timeLineItems = await res.json();
+        renderList();
+        updateResultBox();
+        $('#status').textContent = `已加载 ${timeLineItems.length} 条`;
+        if (timeLineItems.length) showCurrent();
+      } catch (e) {
+        $('#status').textContent = '加载失败';
+      }
+    }
+
+    // 渲染列表
+    function renderList() {
+      const box = $('#timeList');
+      box.innerHTML = '';
+      timeLineItems.forEach((item, idx) => {
+        const div = document.createElement('div');
+        div.className = 'time-item';
+        div.innerHTML = `
+          <img src="${item.frame}">
+          <div class="t">${fmtTime(item.time)}</div>
+          <div class="txt">${item.text || '未识别'}</div>
+        `;
+        div.onclick = () => {
+          currentIndex = idx;
+          showCurrent();
+        };
+        box.appendChild(div);
+      });
+    }
+
+    function fmtTime(t) {
+      if (isNaN(t)) return '00:00';
+      const m = Math.floor(t / 60).toString().padStart(2, '0');
+      const s = Math.floor(t % 60).toString().padStart(2, '0');
+      return `${m}:${s}`;
+    }
+
+    // 显示当前大图
+    function showCurrent() {
+      if (!timeLineItems.length) return;
+      const item = timeLineItems[currentIndex];
+      $('#previewImg').src = item.frame;
+      $('#editInput').value = item.text || '';
+      $('#frameCounter').textContent = `第 ${currentIndex + 1} / 共 ${timeLineItems.length} 张`;
+
+      // 上下缩略图
+      const prevIdx = currentIndex - 1 < 0 ? timeLineItems.length - 1 : currentIndex - 1;
+      const nextIdx = currentIndex + 1 >= timeLineItems.length ? 0 : currentIndex + 1;
+      $('#prevThumb').src = timeLineItems[prevIdx]?.frame || '';
+      $('#nextThumb').src = timeLineItems[nextIdx]?.frame || '';
+    }
+
+    // 上一张
+    $('#prevThumb').onclick = () => {
+      currentIndex--;
+      if (currentIndex < 0) currentIndex = timeLineItems.length - 1;
+      showCurrent();
+    };
+
+    // 下一张
+    $('#nextThumb').onclick = () => {
+      currentIndex++;
+      if (currentIndex >= timeLineItems.length) currentIndex = 0;
+      showCurrent();
+    };
+
+    // 删除
+    $('#deleteFrame').onclick = () => {
+      timeLineItems.splice(currentIndex, 1);
+      save();
+      updateResultBox();
+      renderList();
+      if (timeLineItems.length) {
+        if (currentIndex >= timeLineItems.length) currentIndex = timeLineItems.length - 1;
+        showCurrent();
+      }
+    };
+
+    // 下一张按钮
+    $('#nextFrame').onclick = () => {
+      currentIndex++;
+      if (currentIndex >= timeLineItems.length) currentIndex = 0;
+      showCurrent();
+    };
+
+    // 实时修改文字
+    $('#editInput').addEventListener('input', () => {
+      if (!timeLineItems[currentIndex]) return;
+      timeLineItems[currentIndex].text = $('#editInput').value.trim();
+      save();
+      renderList();
+      updateResultBox();
+    });
+
+    // 保存
+    async function save() {
+      await fetch('/api/timeline/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(timeLineItems)
+      });
+    }
+
+    // 下载TXT
+    $('#downloadTxt').onclick = () => {
+      const c = $('#resultBox').value;
+      const blob = new Blob([c], { type: 'text/plain' });
+      const u = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = u;
+      a.download = '识别文字.txt';
+      a.click();
+      URL.revokeObjectURL(u);
+    };
+
+    // 键盘快捷键
+    document.addEventListener('keydown', e => {
+      if (!timeLineItems.length) return;
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        currentIndex--;
+        if (currentIndex < 0) currentIndex = timeLineItems.length - 1;
+        showCurrent();
+      }
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        currentIndex++;
+        if (currentIndex >= timeLineItems.length) currentIndex = 0;
+        showCurrent();
+      }
+      if (e.key === 'Delete') {
+        e.preventDefault();
+        $('#deleteFrame').click();
+      }
+    });
+
+    setInterval(loadTimeline, 1000);
+    loadTimeline();
+  </script>
+</body>
+</html>

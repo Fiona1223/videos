@@ -10,7 +10,19 @@ const app = express();
 app.use(express.static('.'));
 app.use(express.json());
 
-// ✅ 打包后也能找到 ffmpeg（我内置进去）
+// 全局时间轴（跨页面共享）
+let timeLineItems = [];
+
+// 时间轴接口 → 给新页面用
+app.get('/api/timeline', (req, res) => {
+  res.json(timeLineItems);
+});
+app.post('/api/timeline/save', express.json(), (req, res) => {
+  timeLineItems = req.body;
+  res.json({ ok: 1 });
+});
+
+// ffmpeg
 const ffmpegPath = path.join(process.cwd(), 'ffmpeg.exe');
 ffmpeg.setFfmpegPath(ffmpegPath);
 
@@ -30,6 +42,7 @@ app.post('/clear', (req, res) => {
   try {
     for (const f of fs.readdirSync(UPLOAD)) fs.unlinkSync(path.join(UPLOAD, f));
     for (const f of fs.readdirSync(FRAMES)) fs.unlinkSync(path.join(FRAMES, f));
+    timeLineItems = [];
     res.json({ ok: 1 });
   } catch (e) {
     res.json({ ok: 0 });
@@ -40,14 +53,13 @@ app.post('/upload', upload.single('video'), (req, res) => {
   res.json({ ok: 1 });
 });
 
-// 捕获帧并返回识别结果 + 保存带时间戳的图片
+// 识别 + 自动加入时间轴
 app.post('/capture', async (req, res) => {
   const { top, height, width, currentTime } = req.body;
   const time = currentTime || 0;
   const video = path.join(UPLOAD, 'video.mp4');
   const out = path.join(FRAMES, 'live.png');
-  
-  // 保存历史帧
+
   const ts = Math.round(time);
   const historyFrame = path.join(FRAMES, `${ts}.png`);
 
@@ -59,7 +71,6 @@ app.post('/capture', async (req, res) => {
     .output(out)
     .on('end', async () => {
       try {
-        // 保存到历史帧
         fs.copyFileSync(out, historyFrame);
 
         const img = await Jimp.read(out);
@@ -87,11 +98,20 @@ app.post('/capture', async (req, res) => {
         cleanText = cleanText.replace(/[^\u4e00-\u9fa5，。、；：？！]/g, '');
         cleanText = cleanText.length >= 4 ? cleanText : '';
 
-        res.json({
+        const result = {
           text: cleanText,
           time: ts,
           frame: `/frames/${ts}.png`
-        });
+        };
+
+        // 自动加入时间轴（修复关键）
+        const exists = timeLineItems.some(i => Math.abs(i.time - ts) < 0.5);
+        if (!exists && cleanText) {
+          timeLineItems.push(result);
+          timeLineItems.sort((a, b) => a.time - b.time);
+        }
+
+        res.json(result);
       } catch (e) {
         res.json({ text: '', time: ts, frame: '' });
       }
@@ -102,7 +122,6 @@ app.post('/capture', async (req, res) => {
     .run();
 });
 
-// 提供帧图片访问
 app.get('/frames/:file', (req, res) => {
   const p = path.join(FRAMES, req.params.file);
   if (fs.existsSync(p)) res.sendFile(p);
@@ -110,8 +129,7 @@ app.get('/frames/:file', (req, res) => {
 });
 
 const PORT = 26565;
-
 app.listen(PORT, () => {
-  console.log('✅ 启动成功！浏览器访问：http://localhost:26565');
+  console.log('✅ 启动成功！http://localhost:26565');
   require('child_process').exec(`start http://localhost:26565`);
 });
